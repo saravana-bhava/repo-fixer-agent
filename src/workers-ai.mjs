@@ -11,8 +11,25 @@ export function candidateFiles(failureOutput, root = '/tmp/repo/') {
   for (const m of failureOutput.matchAll(re)) {
     if (!m[1].includes('node_modules/') && !m[1].startsWith('vendor/')) seen.add(m[1]);
   }
-  const isTest = (p) => /(^|\/)(tests?|__tests__)\/|\.(test|spec)\./.test(p);
-  return [...seen].sort((a, b) => isTest(a) - isTest(b));
+  return [...seen].sort((a, b) => isTestPath(a) - isTestPath(b));
+}
+
+const isTestPath = (p) => /(^|\/)(tests?|__tests__)\/|\.(test|spec)\./.test(p);
+
+// Relative imports of a test file, resolved against its folder.
+export function relativeImports(testPath, source) {
+  const dir = testPath.includes('/') ? testPath.slice(0, testPath.lastIndexOf('/') + 1) : '';
+  const out = [];
+  for (const m of source.matchAll(/(?:from\s+|require\(\s*|import\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const parts = (dir + m[1]).split('/');
+    const stack = [];
+    for (const part of parts) {
+      if (part === '.' || part === '') continue;
+      if (part === '..') stack.pop(); else stack.push(part);
+    }
+    out.push(stack.join('/'));
+  }
+  return out.filter((p) => !isTestPath(p));
 }
 
 // Pulls the first fenced code block out of a model reply.
@@ -30,8 +47,16 @@ export function workersAiFixer({
   if (!accountId || !apiToken) throw new Error('CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN are required');
 
   return async function proposePatch({ failureOutput, readFile }) {
-    const files = candidateFiles(failureOutput);
+    let files = candidateFiles(failureOutput);
     if (!files.length) return null;
+    // When the trace only names tests, follow their imports to the code under test.
+    if (isTestPath(files[0])) {
+      const imported = [];
+      for (const testFile of files.filter(isTestPath)) {
+        imported.push(...relativeImports(testFile, await readFile(testFile)));
+      }
+      files = [...new Set([...imported, ...files])];
+    }
     const target = files[0];
     const context = [];
     for (const path of files.slice(0, 3)) {

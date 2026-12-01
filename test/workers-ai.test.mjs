@@ -29,3 +29,11 @@ test('workersAiFixer turns a model reply into a patch for the source file', asyn
   assert.deepEqual(patch.path, 'src/price.mjs');
   assert.equal(patch.content, 'export const x = 2;\n');
 });
+
+test('relativeImports follows a test file to the code it tests', async () => {
+  const { relativeImports } = await import('../src/workers-ai.mjs');
+  assert.deepEqual(
+    relativeImports('examples/discount/price.test.mjs', "import { a } from './price.mjs';\nimport b from '../lib/util.js';"),
+    ['examples/discount/price.mjs', 'examples/lib/util.js'],
+  );
+});
