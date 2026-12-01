@@ -1,0 +1,13 @@
+{
+  "name": "repo-fixer-agent",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "description": "Minimal autonomous agent that runs failing JS/PHP repo tests in an E2B sandbox, proposes a patch, re-runs tests, and prints the diff.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "e2b": "^1.0.0"
+  }
+}
