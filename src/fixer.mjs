@@ -1,7 +1,23 @@
 import { Sandbox } from 'e2b';
 import { fileURLToPath } from 'node:url';
+import { workersAiFixer } from './workers-ai.mjs';
 
 export const SANDBOX_TIMEOUT_MS = 10 * 60 * 1000;
+
+// The E2B SDK throws on a non-zero exit code; a failing test run is a normal result here.
+async function run(sandbox, cmd) {
+  try {
+    return await sandbox.commands.run(cmd, { timeoutMs: SANDBOX_TIMEOUT_MS });
+  } catch (err) {
+    if (typeof err?.exitCode === 'number') return { exitCode: err.exitCode, stdout: err.stdout || '', stderr: err.stderr || '' };
+    throw err;
+  }
+}
+
+// Installs dependencies without running lifecycle scripts.
+export const DEFAULT_INSTALL =
+  'if [ -f package.json ]; then npm install --ignore-scripts --no-audit --no-fund; fi; ' +
+  'if [ -f composer.json ]; then composer install --no-scripts --no-interaction; fi; true';
 
 /**
  * Built-in rules-based fixer for simple JS/PHP test failures when no LLM is plugged in.
@@ -45,6 +61,7 @@ export async function rulesBasedFixer({ failureOutput, readFile }) {
 export async function runFixerAgent({
   gitUrl,
   testCmd = 'npm test',
+  installCmd = DEFAULT_INSTALL,
   apiKey = process.env.E2B_API_KEY,
   proposePatch = rulesBasedFixer,
   createSandbox = (o) => Sandbox.create(o),
@@ -54,12 +71,13 @@ export async function runFixerAgent({
 
   const sandbox = await createSandbox({ apiKey, timeoutMs: SANDBOX_TIMEOUT_MS });
   try {
-    const cloneRes = await sandbox.commands.run(`git clone --depth 1 ${JSON.stringify(gitUrl)} /tmp/repo`);
+    const cloneRes = await run(sandbox, `git clone --depth 1 ${JSON.stringify(gitUrl)} /tmp/repo`);
     if (cloneRes.exitCode !== 0) {
       throw new Error(`git clone failed: ${cloneRes.stderr || cloneRes.stdout}`);
     }
 
-    const firstRun = await sandbox.commands.run(`cd /tmp/repo && ${testCmd}`);
+    if (installCmd) await run(sandbox, `cd /tmp/repo && ${installCmd}`);
+    const firstRun = await run(sandbox, `cd /tmp/repo && ${testCmd}`);
     if (firstRun.exitCode === 0) {
       return { status: 'already_passing', diff: '', stdout: firstRun.stdout || '' };
     }
@@ -75,8 +93,8 @@ export async function runFixerAgent({
     }
 
     await sandbox.files.write(`/tmp/repo/${patch.path}`, patch.content);
-    const secondRun = await sandbox.commands.run(`cd /tmp/repo && ${testCmd}`);
-    const diffRes = await sandbox.commands.run('cd /tmp/repo && git diff');
+    const secondRun = await run(sandbox, `cd /tmp/repo && ${testCmd}`);
+    const diffRes = await run(sandbox, 'cd /tmp/repo && git diff');
 
     return {
       status: secondRun.exitCode === 0 ? 'fixed' : 'patch_failed',
@@ -97,7 +115,10 @@ async function main() {
     process.exit(1);
   }
   const testCmd = cmdParts.length > 0 ? cmdParts.join(' ') : undefined;
-  const result = await runFixerAgent({ gitUrl, testCmd });
+  const useAi = process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN && process.env.FIXER !== 'rules';
+  const proposePatch = useAi ? workersAiFixer() : rulesBasedFixer;
+  console.log(`Fixer: ${useAi ? 'Workers AI' : 'rules-based'}`);
+  const result = await runFixerAgent({ gitUrl, testCmd, proposePatch });
   console.log(`Status: ${result.status}`);
   if (result.reason) console.log(`Reason: ${result.reason}`);
   if (result.diff) console.log(`\n${result.diff}`);

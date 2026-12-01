@@ -48,6 +48,7 @@ test('runFixerAgent fixes a failing test with rulesBasedFixer and returns git di
   const result = await runFixerAgent({
     gitUrl: 'https://github.com/example/broken-math.git',
     apiKey: 'e2b_test_fixture',
+    installCmd: null,
     createSandbox: async () => fakeSandbox,
   });
 
@@ -73,6 +74,7 @@ test('runFixerAgent returns already_passing when tests pass on first run', async
   const result = await runFixerAgent({
     gitUrl: 'https://github.com/example/green-repo.git',
     apiKey: 'e2b_test_fixture',
+    installCmd: null,
     createSandbox: async () => fakeSandbox,
   });
 
